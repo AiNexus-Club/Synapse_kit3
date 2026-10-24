@@ -2,3 +2,4 @@
 
 - 2026-10-12 — I copied the stock list and started with Rau. Had two names for the same warehouse in my sheet.
 - 2026-10-19 — I dumped everything into one wide table. Couldn't read it on the other laptop so I moved the daily figures below.
+- 2026-10-24 — The supplier sheet says 2 for S6. The report calls it 2 days. That feels too quick for their regular truck.
