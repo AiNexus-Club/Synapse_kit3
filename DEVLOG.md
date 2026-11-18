@@ -6,3 +6,4 @@
 - 2026-11-01 — Rau runs short on P07 on day 2. There's a truck due that day. I don't get why the numbers are still this bad.
 - 2026-11-04 — P08 at Rau shows the same demand on Saturday and Monday. We sold way more on Saturday in the last few weeks.
 - 2026-11-06 — I started sketching transfers on paper. I stopped when I got to picking which warehouse to ask.
+- 2026-11-18 — I wanted to try writing a short reason below each decision. I still send the whole table.
