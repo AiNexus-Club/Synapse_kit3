@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pickup desk</title>
+  <link rel="stylesheet" href="desk.css">
+  <script type="module" src="desk.mjs"></script>
+</head>
+<body>
+  <header><div class="wrap masthead"><strong>Pickup desk</strong><span>Purchasing · Indore</span></div></header>
+  <main class="wrap">
+    <div class="heading">
+      <div><h1>Customer pickups</h1><p id="scenario"></p></div>
+      <button id="cancel" type="button" disabled>Record supplier cancellation</button>
+    </div>
+    <p class="notice" id="notice" role="status">Loading pickup orders…</p>
+    <section aria-labelledby="stock-title">
+      <h2 id="stock-title">Opening stock</h2>
+      <ul id="stock" class="stock"></ul>
+    </section>
+    <section aria-labelledby="orders-title">
+      <div class="section-heading"><h2 id="orders-title">Pickup commitments</h2><span id="product"></span></div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="Pickup order table">
+        <table>
+          <thead><tr><th>Order</th><th>Shop</th><th>Pickup deadline (IST)</th><th>Units</th><th>Status</th></tr></thead>
+          <tbody id="orders"></tbody>
+        </table>
+      </div>
+    </section>
+    <div class="bottom">
+      <section aria-labelledby="delivery-title">
+        <h2 id="delivery-title">Supplier deliveries</h2>
+        <ul id="deliveries" class="details"></ul>
+      </section>
+      <section aria-labelledby="quotes-title">
+        <div class="section-heading"><h2 id="quotes-title">Quotes on file</h2><span id="budget"></span></div>
+        <ul id="quotes" class="details"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

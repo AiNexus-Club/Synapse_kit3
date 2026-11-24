@@ -1,0 +1,35 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: #f3f2ec; color: #1e2926; font: 15px/1.5 system-ui, sans-serif; }
+.wrap { width: min(1080px, calc(100% - 36px)); margin-inline: auto; }
+header { background: #17382e; color: #fff; }
+.masthead, .heading, .section-heading { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; }
+.masthead { padding-block: 13px; }
+.masthead span { color: #d6e4dc; }
+main { padding-block: 26px 44px; }
+.heading { align-items: center; }
+h1 { margin: 0; font-size: clamp(26px, 4vw, 38px); letter-spacing: -.025em; }
+h2 { margin: 0 0 9px; font-size: 16px; }
+p { margin-block: 3px 0; }
+.heading p, .section-heading span, .details span { color: #4e5a55; }
+button { background: #17382e; color: white; border: 1px solid #17382e; border-radius: 4px; padding: 9px 13px; font: inherit; cursor: pointer; }
+button:hover { background: #285445; }
+button:disabled { cursor: default; opacity: .55; }
+button:focus-visible, .table-scroll:focus-visible { outline: 3px solid #6b5720; outline-offset: 3px; }
+.notice { margin-top: 20px; padding: 11px 13px; border-left: 4px solid #46705b; background: #e4ede5; }
+.notice.alert { background: #f8e9d5; border-color: #a45a22; color: #683710; }
+section { margin-top: 22px; }
+.stock, .details { list-style: none; padding: 0; margin: 0; }
+.stock { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
+.stock li, .table-scroll, .details { background: #fff; border: 1px solid #d4d8ce; border-radius: 4px; }
+.stock li { padding: 9px 12px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.stock strong { font-size: 18px; }
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 13px; white-space: nowrap; }
+thead { background: #e9ece4; }
+tbody tr { border-top: 1px solid #e5e7e1; }
+.badge { color: #224935; font-weight: 650; }
+.risk { color: #913d19; }
+.bottom { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 0 16px; }
+.details li { padding: 9px 12px; display: grid; }
+.details li + li { border-top: 1px solid #e5e7e1; }
