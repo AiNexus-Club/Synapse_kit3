@@ -1,111 +1,286 @@
-export function deliveryCancelled(delivery, scenario, cancelled) {
-  if (!cancelled || delivery.supplier !== scenario.supplier || delivery.status !== "scheduled") return false;
-  const outageStart = Date.parse(scenario.start + "T00:00Z");
-  const dispatchDay = Date.parse(delivery.dispatch.slice(0, 10) + "T00:00Z");
-  const daysSinceStart = (dispatchDay - outageStart) / 86400000;
-  return daysSinceStart >= 0 && daysSinceStart < scenario.days;
-}
+import {
+  deliveryCancelled, pickupBoard, timelineDays, dispatchedUnits, dispatchSpend, dispatchLimit, recordDispatch,
+} from "./operations.mjs";
 
-export function pickupBoard(scenario, cancelled) {
-  const stock = new Map(scenario.locations.map(location => [location.id, location.stock]));
-  const deliveries = scenario.deliveries.filter(delivery => !deliveryCancelled(delivery, scenario, cancelled));
-  const deliveriesByTime = [...deliveries].sort((a, b) => a.eta.localeCompare(b.eta));
-  const orders = [...scenario.orders].sort((a, b) => a.due.localeCompare(b.due) || a.id.localeCompare(b.id));
-  let receipt = 0;
+export { deliveryCancelled, pickupBoard };
 
-  return orders.map(order => {
-    while (receipt < deliveriesByTime.length && deliveriesByTime[receipt].eta <= order.due) {
-      const delivery = deliveriesByTime[receipt++];
-      stock.set(delivery.location, stock.get(delivery.location) + delivery.units);
-    }
-    const available = stock.get(order.location);
-    const atRisk = available < order.units;
-    if (!atRisk) stock.set(order.location, available - order.units);
-    return { ...order, atRisk };
-  });
-}
-
-const date = new Intl.DateTimeFormat("en-IN", {
-  day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata",
+const timeZone = "Asia/Kolkata";
+const date = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone });
+const dateTime = new Intl.DateTimeFormat("en-GB", {
+  day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone,
 });
+const day = new Intl.DateTimeFormat("en-GB", { weekday: "short", timeZone });
 const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
-const when = timestamp => date.format(new Date(timestamp + "+05:30"));
+const localDate = value => new Date((value.includes("T") ? value : value + "T00:00") + "+05:30");
+const when = value => dateTime.format(localDate(value));
 
-function node(tag, content, className) {
+function el(tag, style, ...children) {
   const element = document.createElement(tag);
-  element.textContent = content;
-  if (className) element.className = className;
+  if (style) element.className = style;
+  element.append(...children);
   return element;
 }
 
-function render(scenario, cancelled) {
-  const byId = new Map(scenario.locations.map(location => [location.id, location.name]));
-  const board = pickupBoard(scenario, cancelled);
-  const atRisk = board.filter(order => order.atRisk);
-  const notice = document.querySelector("#notice");
-  const first = atRisk[0];
-  const prefix = cancelled
-    ? scenario.supplier + " suspended dispatch for " + scenario.days + " days from " + when(scenario.start + "T00:00").split(",")[0] + ". "
-    : scenario.supplier + " deliveries expected. ";
-  notice.textContent = prefix + (first
-    ? atRisk.length + " of " + board.length + " pickups at risk. First affected: " + byId.get(first.location) + ", " + when(first.due) + "."
-    : board.length + " pickups covered.");
-  notice.classList.toggle("alert", atRisk.length > 0);
+function button(label, style) {
+  const control = el("button", style, label);
+  control.type = "button";
+  return control;
+}
 
-  const rows = board.map(order => {
-    const row = document.createElement("tr");
-    const status = node("td", order.atRisk ? "At risk" : "Covered", order.atRisk ? "badge risk" : "badge");
-    row.append(node("td", order.id), node("td", byId.get(order.location)),
-      node("td", when(order.due)), node("td", order.units), status);
-    return row;
-  });
-  document.querySelector("#orders").replaceChildren(...rows);
+function panel(title, ...children) {
+  return el("section", "panel", el("h2", "panel-title", title), ...children);
+}
 
-  document.querySelector("#deliveries").replaceChildren(...scenario.deliveries.map(delivery => {
-    const item = document.createElement("li");
-    const held = deliveryCancelled(delivery, scenario, cancelled);
-    item.append(node("strong", delivery.id + " · " + byId.get(delivery.location)),
-      node("span", delivery.units + " units · " + when(delivery.eta) + (held ? " · Cancelled" : " · " + delivery.status)));
-    return item;
+function table(headers, rows, label, style = "") {
+  const head = el("thead", "", el("tr", "", ...headers.map(header => {
+    const cell = el("th", "", header);
+    cell.scope = "col";
+    return cell;
+  })));
+  const grid = el("table", style, head, el("tbody", "", ...rows));
+  const scroll = el("div", "table-scroll", grid);
+  scroll.tabIndex = 0;
+  scroll.setAttribute("role", "region");
+  scroll.setAttribute("aria-label", label);
+  return scroll;
+}
+
+function badge(label, tone) {
+  return el("span", "status " + tone, label);
+}
+
+function pickupStatus(order) {
+  return order.atRisk ? badge("Short " + (order.units - order.available), "risk") : badge("Covered", "covered");
+}
+
+function listing(items, emptyText) {
+  if (!items.length) return el("p", "empty", emptyText);
+  return el("ul", "ledger", ...items.map(item => el("li", "", ...item)));
+}
+
+function heading(title, info, control) {
+  return el("div", "page-heading", el("div", "", el("h1", "", title), el("p", "muted", info)), ...(control ? [control] : []));
+}
+
+function selector(id, options, value) {
+  const select = el("select", "", ...options.map(({ id, name }) => {
+    const option = el("option", "", name);
+    option.value = id;
+    return option;
   }));
+  select.id = id;
+  select.value = value;
+  return select;
+}
+
+function field(caption, control) {
+  const label = el("label", "", caption);
+  label.htmlFor = control.id;
+  return el("div", "field", label, control);
+}
+
+function shortageTimeline(scenario, shops, board) {
+  const days = timelineDays(scenario, board);
+  const headers = ["Shop", ...days.map(value => {
+    const stamp = localDate(value);
+    return el("div", "day-label", el("span", "", day.format(stamp)), el("strong", "", date.format(stamp)));
+  })];
+  const rows = shops.map(shop => {
+    const orders = board.filter(order => order.location === shop.id);
+    const location = el("th", "location", shop.name);
+    location.scope = "row";
+    return el("tr", "", location, ...days.map(value => {
+      const pickups = orders.filter(order => order.due.slice(0, 10) === value);
+      return el("td", "day-cell", ...pickups.map(order => el("div", "slot " + (order.atRisk ? "risk" : "covered"),
+        el("div", "slot-id", el("strong", "", order.id), el("time", "", order.due.slice(11, 16))),
+        el("span", "", order.atRisk ? (order.units - order.available) + " units short" : order.units + " units covered"),
+      )));
+    }));
+  });
+  return panel("Shortage timeline", table(headers, rows, "Shortage timeline by shop and date", "timeline"));
+}
+
+function purchasingView(context) {
+  const { scenario, state, shops, name, board, refresh } = context;
+  const risks = board.filter(order => order.atRisk);
+  const first = risks[0];
+  const toggle = button(state.cancelled ? "Reset supplier status" : "Record supplier cancellation", "primary");
+  toggle.id = "supplier-toggle";
+  toggle.addEventListener("click", () => {
+    state.cancelled = !state.cancelled;
+    refresh(state.cancelled ? "Supplier cancellation recorded." : "Original supplier schedule restored.", toggle.id);
+  });
+
+  const brief = el("div", "brief", el("strong", "brief-count", String(risks.length) + " / " + board.length),
+    el("div", "", el("strong", "", "pickups at risk"),
+      el("p", "", first ? "First shortage · " + name(first.location) + " · " + first.id + " · " + when(first.due) +
+        " · " + (first.units - first.available) + " units short" : (board.length ? "All scheduled pickups are covered." : "No pickups scheduled."))));
+  brief.classList.toggle("has-risk", Boolean(first));
+  brief.setAttribute("role", "status");
+
+  const deliveries = scenario.deliveries.map(delivery => [
+    el("div", "", el("strong", "code", delivery.id), el("small", "", name(delivery.location))),
+    el("div", "ledger-end", badge(deliveryCancelled(delivery, scenario, state.cancelled) ? "Cancelled" : delivery.status,
+      deliveryCancelled(delivery, scenario, state.cancelled) ? "risk" : "neutral"),
+      el("small", "", delivery.units + " units · " + when(delivery.eta))),
+  ]);
+  const quotes = scenario.quotes.map(quote => [
+    el("div", "", el("strong", "", name(quote.source)), el("small", "", quote.kind + " · " + quote.id),
+      el("small", "", quote.destinations.map(name).join(" / "))),
+    el("div", "ledger-end", el("strong", "", money.format(quote.costPerUnit) + " / unit"),
+      el("small", "", quote.capacity + " total · " + when(quote.eta))),
+  ]);
+
+  return [
+    heading("Purchasing", scenario.supplier + (state.cancelled ? " · " + scenario.days + "-day dispatch pause" : " · Dispatches scheduled"), toggle),
+    brief,
+    shortageTimeline(scenario, shops, board),
+    el("div", "columns",
+      panel("Supplier deliveries", listing(deliveries, "No supplier deliveries.")),
+      panel("Recovery quotes", el("p", "panel-note", money.format(scenario.budget) + " budget · " +
+        money.format(dispatchSpend(state.dispatches)) + " dispatched"),
+      listing(quotes, "No quotes available."))),
+  ];
+}
+
+function shopView({ scenario, state, shops, board, name, refresh }) {
+  const shop = shops.find(location => location.id === state.shop);
+  if (!shop) return [heading("Shop pickup queue", "No shops in this scenario.")];
+
+  const select = selector("shop-location", shops, shop.id);
+  select.addEventListener("change", () => {
+    state.shop = select.value;
+    refresh("", select.id);
+  });
+  const orders = board.filter(order => order.location === shop.id);
+  const risks = orders.filter(order => order.atRisk).length;
+  const rows = orders.map(order => el("tr", "",
+    el("td", "code", order.id), el("td", "", when(order.due)),
+    el("td", "number", String(order.units)), el("td", "number", String(order.available)),
+    el("td", "", pickupStatus(order)),
+  ));
+  const incoming = state.dispatches.filter(dispatch => dispatch.location === shop.id).map(dispatch => [
+    el("div", "", el("strong", "code", dispatch.id), el("small", "", name(dispatch.source))),
+    el("div", "ledger-end", el("strong", "", dispatch.units + " units"), el("small", "", "ETA " + when(dispatch.eta))),
+  ]);
+  return [
+    heading("Shop pickup queue", shop.name + " · " + shop.stock + " units at opening", el("div", "inline-field", field("Shop", select))),
+    panel("Pickup commitments", el("p", "panel-note", (orders.length - risks) + " covered · " + risks + " at risk"),
+      rows.length ? table(["Order", "Pickup deadline", "Units needed", "Available at deadline", "Stock check"],
+        rows, shop.name + " pickup commitments") : el("p", "empty", "No pickups for this shop.")),
+    panel("Warehouse transfers", listing(incoming, "No manual transfers to this shop.")),
+  ];
+}
+
+function warehouseView({ scenario, state, warehouses, name, refresh, feedback }) {
+  const spend = dispatchSpend(state.dispatches);
+  const stockRows = warehouses.map(warehouse => {
+    const used = dispatchedUnits(state.dispatches, "source", warehouse.id);
+    return el("tr", "", el("td", "", warehouse.name), el("td", "number", String(warehouse.stock)),
+      el("td", "number", String(used)), el("td", "number available", String(warehouse.stock - used)));
+  });
+
+  const quotes = scenario.quotes.filter(quote => warehouses.some(warehouse => warehouse.id === quote.source) &&
+    quote.destinations.length);
+  const dispatch = quotes.length
+    ? dispatchForm({ scenario, state, name, refresh, feedback }, quotes)
+    : el("p", "empty", "No warehouse routes available.");
+  const history = state.dispatches.map(item => el("tr", "", el("td", "code", item.id),
+    el("td", "", name(item.source)), el("td", "", name(item.location)), el("td", "", when(item.eta)),
+    el("td", "number", String(item.units)), el("td", "number", money.format(item.cost))));
+
+  return [
+    heading("Warehouse dispatch", scenario.product + " · " + money.format(scenario.budget - spend) + " budget remaining"),
+    el("div", "columns warehouse-columns",
+      panel("Warehouse stock", table(["Warehouse", "Opening", "Dispatched", "Available"], stockRows, "Warehouse stock")),
+      panel("Manual dispatch", dispatch)),
+    panel("Dispatch log", history.length
+      ? table(["Transfer", "Warehouse", "Receiving shop", "ETA", "Units", "Cost"], history, "Dispatch log")
+      : el("p", "empty", "No manual dispatches this shift.")),
+  ];
+}
+
+function dispatchForm({ scenario, state, name, refresh, feedback }, quotes) {
+  const quote = quotes.find(item => item.id === state.quote) ?? quotes[0];
+  state.quote = quote.id;
+  if (!quote.destinations.includes(state.destination)) state.destination = quote.destinations[0];
+  const route = selector("route", quotes.map(item => ({ id: item.id, name: name(item.source) + " · " + item.id })), quote.id);
+  const destination = selector("destination", quote.destinations.map(id => ({ id, name: name(id) })), state.destination);
+  route.addEventListener("change", () => {
+    state.quote = route.value;
+    refresh("", route.id);
+  });
+  destination.addEventListener("change", () => { state.destination = destination.value; });
+
+  const limit = dispatchLimit(scenario, state.dispatches, quote);
+  const units = el("input", "");
+  units.id = "dispatch-units";
+  units.type = "number";
+  units.min = "1";
+  units.max = String(limit);
+  units.step = "1";
+  units.required = true;
+  units.disabled = limit === 0;
+  const submit = button("Record dispatch", "primary");
+  submit.id = "dispatch-submit";
+  submit.type = "submit";
+  submit.disabled = limit === 0;
+
+  const form = el("form", "dispatch-form", el("div", "form-fields", field("Route", route),
+    field("Receiving shop", destination), field("Units", units)),
+  el("p", "muted", "ETA " + when(quote.eta) + " · " + money.format(quote.costPerUnit) + " / unit · " +
+    (limit ? "Up to " + limit + " units" : "No units available")), submit);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    try {
+      const item = recordDispatch(scenario, state.dispatches, quote, destination.value, units.valueAsNumber);
+      state.dispatches.push(item);
+      refresh(item.id + " recorded · " + item.units + " units to " + name(item.location) + ".",
+        dispatchLimit(scenario, state.dispatches, quote) ? units.id : route.id);
+    } catch (error) {
+      feedback.textContent = error.message;
+    }
+  });
+  return form;
 }
 
 async function start() {
-  const notice = document.querySelector("#notice");
+  const feedback = document.querySelector("#feedback");
+  const workspace = document.querySelector("#workspace");
+  const switcher = document.querySelector("#switch");
   try {
-    const response = await fetch("./data/pickups.json", {cache: "no-store"});
+    const response = await fetch("./data/pickups.json", { cache: "no-store" });
     if (!response.ok) throw new Error("Could not read data/pickups.json.");
     const scenario = await response.json();
-    const byId = new Map(scenario.locations.map(location => [location.id, location.name]));
+    const shops = scenario.locations.filter(location => location.kind === "shop");
+    const warehouses = scenario.locations.filter(location => location.kind === "warehouse");
+    const names = new Map(scenario.locations.map(location => [location.id, location.name]));
+    const name = id => names.get(id) ?? id;
+    const state = { cancelled: false, dispatches: [], shop: shops[0]?.id };
+    const views = { purchasing: purchasingView, shop: shopView, warehouse: warehouseView };
+
     document.querySelector("#scenario").textContent = scenario.name;
     document.querySelector("#product").textContent = scenario.product;
-    document.querySelector("#budget").textContent = money.format(scenario.budget) + " recovery budget";
-    document.querySelector("#stock").replaceChildren(...scenario.locations.map(location => {
-      const item = document.createElement("li");
-      item.append(node("span", location.name), node("strong", location.stock));
-      return item;
-    }));
-    document.querySelector("#quotes").replaceChildren(...scenario.quotes.map(quote => {
-      const item = document.createElement("li");
-      const summary = quote.capacity + " units total · " + money.format(quote.costPerUnit) + "/unit · " + when(quote.eta);
-      item.append(node("strong", quote.id + " · " + (byId.get(quote.source) ?? quote.source)),
-        node("span", quote.kind + " · can split across " + quote.destinations.map(id => byId.get(id)).join(" and ")),
-        node("span", summary));
-      return item;
-    }));
+    const days = timelineDays(scenario, scenario.orders);
+    document.querySelector("#date-range").textContent = days.length
+      ? date.format(localDate(days[0])) + " – " + date.format(localDate(days.at(-1))) : "";
 
-    let cancelled = false;
-    const button = document.querySelector("#cancel");
-    render(scenario, cancelled);
-    button.disabled = false;
-    button.addEventListener("click", () => {
-      cancelled = !cancelled;
-      render(scenario, cancelled);
-      button.textContent = cancelled ? "Reset supplier status" : "Record supplier cancellation";
-    });
+    function refresh(message = "", focusId) {
+      const board = pickupBoard(scenario, state.cancelled, state.dispatches);
+      const view = views[switcher.value];
+      workspace.replaceChildren(...view({ scenario, state, shops, warehouses, name, board, refresh, feedback }));
+      feedback.textContent = message;
+      if (focusId) document.getElementById(focusId)?.focus();
+    }
+
+    switcher.value = "purchasing";
+    refresh();
+    document.querySelector("#context").hidden = false;
+    switcher.disabled = false;
+    switcher.addEventListener("change", () => refresh());
   } catch (error) {
-    notice.textContent = "Pickup data did not load. Check data/pickups.json and start the server from this folder.";
-    notice.classList.add("alert");
+    feedback.textContent = "Pickup data did not load. Check data/pickups.json and serve this folder over HTTP.";
+    feedback.classList.add("error");
     console.error(error);
   }
 }
